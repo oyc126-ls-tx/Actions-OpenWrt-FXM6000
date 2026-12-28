@@ -1,0 +1,13 @@
+#!/bin/sh
+# FXM6000 SPI-NAND: make calibration available before mt7915e probes.
+[ -n "$FIRMWARE" ] || exit 0
+case "$FIRMWARE" in
+  mediatek/mt7916_eeprom.bin|mt7916_eeprom.bin|mediatek/mt7915_eeprom.bin|mediatek/mt7915_eeprom_dbdc.bin) ;;
+  *) exit 0 ;;
+esac
+[ -x /usr/sbin/zte-wlan-caldata ] || exit 0
+mkdir -p /tmp/zte-wlan /lib/firmware/mediatek
+stage=/tmp/zte-wlan/mt7916_eeprom.bin
+if [ ! -s "$stage" ]; then /usr/sbin/zte-wlan-caldata -e "$stage" >/dev/kmsg 2>&1 || exit 0; fi
+[ -s "$stage" ] && ln -sf "$stage" /lib/firmware/mediatek/mt7916_eeprom.bin
+exit 0
