@@ -190,7 +190,8 @@ for s in \
   files/etc/uci-defaults/99-fxm6000-hyfy-defaults \
   files/sbin/hyfy-wifi-defaults \
   files/etc/hotplug.d/ieee80211/20-hyfy-wifi \
-  files/etc/hotplug.d/iface/95-zmesh-l2-recover; do
+  files/etc/hotplug.d/iface/95-zmesh-l2-recover \
+  files/etc/hotplug.d/firmware/11-mt7916-caldata; do
   [ -f "$s" ] || { echo "Overlay script missing: $s" >&2; exit 1; }
   chmod 0755 "$s"
 done
