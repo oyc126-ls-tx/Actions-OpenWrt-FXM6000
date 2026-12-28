@@ -1,0 +1,100 @@
+name: FXM6000 Hyfy Builder
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'build-fxm6000.sh'
+      - 'fxm6000/**'
+      - '.github/workflows/build-fxm6000.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fxm6000-hyfy-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build cmcc_fxm6000_spinand immortalwrt-Hyfy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - name: Checkout builder repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: false
+
+      - name: Add swap space
+        run: |
+          SWAP=/mnt/fxm6000-swapfile
+          sudo fallocate -l 8G "$SWAP" || sudo dd if=/dev/zero of="$SWAP" bs=1M count=8192 status=none
+          sudo chmod 600 "$SWAP"
+          sudo mkswap "$SWAP"
+          sudo swapon "$SWAP"
+          swapon --show
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk gettext gcc-multilib \
+            g++-multilib git gnutls-dev gperf haveged help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev \
+            libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
+            libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano \
+            ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo uglifyjs \
+            upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+
+      - name: Restore build cache (dl + ccache)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/fxm6000-cache/dl
+            ${{ runner.temp }}/fxm6000-cache/ccache
+          key: fxm6000-cache-${{ hashFiles('build-fxm6000.sh', 'fxm6000/**') }}-${{ github.run_number }}
+          restore-keys: |
+            fxm6000-cache-${{ hashFiles('build-fxm6000.sh', 'fxm6000/**') }}-
+            fxm6000-cache-
+
+      - name: Build FXM6000 Hyfy firmware
+        env:
+          FXM_CACHE_DIR: ${{ runner.temp }}/fxm6000-cache
+          CCACHE_COMPILERCHECK: content
+          CCACHE_SLOPPINESS: file_macro,locale,time_macros
+        run: |
+          mkdir -p "$FXM_CACHE_DIR/ccache"
+          ccache -M 3G
+          ccache -s
+          bash build-fxm6000.sh "$RUNNER_TEMP/fxm6000-build"
+          CCACHE_DIR="$FXM_CACHE_DIR/ccache" ccache -s
+
+      - name: Verify and checksum artifacts
+        run: |
+          ART="$RUNNER_TEMP/fxm6000-build/ZWRT/bin/targets/zte/zx279133"
+          cd "$ART"
+          ls -lh
+          ls immortalwrt-Hyfy-*cmcc_fxm6000_spinand*squashfs-sysupgrade.bin >/dev/null
+          test -s sha256sums
+          sha256sum -c sha256sums --ignore-missing
+          find . -maxdepth 1 -type f -name 'immortalwrt-Hyfy-*' -print0 | sort -z | xargs -0 sha256sum | tee fxm6000-sha256.txt
+          test -s fxm6000-sha256.txt
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: immortalwrt-Hyfy-FXM6000-${{ github.run_number }}
+          path: ${{ runner.temp }}/fxm6000-build/ZWRT/bin/targets/zte/zx279133/
+          if-no-files-found: error
+          retention-days: 30
