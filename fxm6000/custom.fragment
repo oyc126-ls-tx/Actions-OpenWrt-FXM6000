@@ -71,6 +71,20 @@ CONFIG_PACKAGE_kmod-fs-vfat=y
 CONFIG_PACKAGE_ntfs3-mount=y
 CONFIG_PACKAGE_kmod-usb-storage-uas=y
 
+# --- IPTV / multicast (ZWRT zte-iptv suite, same UI as original PonWrt) -----
+# luci-app-zte-iptv pulls zte-iptv-omcproxy (IGMPv2/v3 & MLD proxy),
+# zte-iptv-msd (multicast/FCC/RTSP -> HTTP unicast hub) and kmod-nft-bridge.
+# All services ship with enabled=0: zte-iptv-ctl boot only applies config when
+# zte_iptv.main.enabled=1, so installing them never touches the running network.
+CONFIG_PACKAGE_luci-app-zte-iptv=y
+CONFIG_PACKAGE_zte-iptv-msd=y
+CONFIG_PACKAGE_zte-iptv-omcproxy=y
+
+# --- Hardware status page (ported from czghzh/ponwrt luci-app-zx279133-hw) --
+# Reads live /proc, /sys, device-tree and ZWRT debugfs nodes; works on the
+# SPI-NAND board because it resolves model/compatible at runtime.
+CONFIG_PACKAGE_luci-app-zx279133-hw=y
+
 # --- Small CLI / diagnostics -------------------------------------------------
 CONFIG_PACKAGE_htop=y
 CONFIG_PACKAGE_nano=y

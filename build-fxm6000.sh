@@ -52,26 +52,91 @@ python3 - "$PLATFORM" <<'PY' || { echo "platform.sh FXM6000 SPI patch failed." >
 import sys
 p = sys.argv[1]
 s = open(p, encoding="utf-8").read()
+
+# --- Shared helpers ---------------------------------------------------------
+helpers = '''
+# FXM6000 SPI-NAND (cmcc,fxm6000-spinand): the imagebuilder emits the tar
+# directory from DEVICE_ID (cmcc_fxm6000_spinand), which differs from the
+# board_name even after the stock nand.sh ,->_ / _->, substitutions
+# (hyphen stays a hyphen).  Resolve the real directory once, verify it is the
+# expected one, then reuse it for both the CONTROL check and the write path.
+ZTE_FXM6000_BOARD_DIR="sysupgrade-cmcc_fxm6000_spinand"
+
+zte_fxm6000_check_layout() {
+	local idx ofs size
+	idx="$(find_mtd_index kernel2)"
+	case "$idx" in ""|*[!0-9]*)
+		v "FXM6000 SPI: kernel2 UBI MTD partition not found; refusing"
+		return 1 ;;
+	esac
+	ofs="$(cat "/sys/class/mtd/mtd${idx}/offset" 2>/dev/null)"
+	size="$(cat "/sys/class/mtd/mtd${idx}/size" 2>/dev/null)"
+	[ "$ofs" = "92274688" ] && [ "$size" = "160825344" ] || {
+		v "FXM6000 SPI: kernel2 offset/size mismatch (got ${ofs:-?}/${size:-?}, want 92274688/160825344); refusing"
+		return 1
+	}
+	if ! zte_mtd_is_writeable "$idx"; then
+		v "FXM6000 SPI: kernel2 (mtd${idx}) is read-only; refusing"
+		return 1
+	fi
+	return 0
+}
+
+zte_fxm6000_check_board_dir() {
+	local img="$1" cmd dir
+	cmd="$(identify_if_gzip "$img")cat"
+	dir="$($cmd < "$img" | tar tf - 2>/dev/null | grep -m 1 '^sysupgrade-.*/$')"
+	[ "$dir" = "$ZTE_FXM6000_BOARD_DIR/" ] || {
+		v "FXM6000 SPI: sysupgrade tar directory is ${dir:-none}, expected $ZTE_FXM6000_BOARD_DIR/; refusing foreign image"
+		return 1
+	}
+	return 0
+}
+'''
+if 'ZTE_FXM6000_BOARD_DIR' not in s:
+    anchor = 'zte_board_name() {'
+    if anchor not in s:
+        sys.exit('zte_board_name anchor not found')
+    s = s.replace(anchor, helpers.strip('\n') + '\n\n' + anchor, 1)
+
+# --- check branch -----------------------------------------------------------
+check_branch = '''		cmcc,fxm6000-spinand)
+			zte_fxm6000_check_layout || return 1
+			zte_fxm6000_check_board_dir "$1" || return 1
+			# Preserve CI_KERNPART="kernel" so nand.sh writes the kernel
+			# into the "kernel" UBI volume instead of a raw kernel MTD.
+			CI_KERNPART="kernel"
+			CI_UBIPART="kernel2"
+			CI_ROOTPART="rootfs"
+			CI_SKIP_KERNEL_MTD=1
+			nand_do_platform_check "$ZTE_FXM6000_BOARD_DIR" "$1" || return 1
+			return 0
+			;;
+		zte,zx279133-sr1010)'''
 anchor = '\tcase "$(zte_board_name)" in\n\t\tzte,zx279133-sr1010)'
-check_head, upgrade = s.split('platform_do_upgrade() {', 1)
-if anchor not in upgrade:
-    sys.exit('platform_do_upgrade case anchor not found')
-branch = ('\tcase "$(zte_board_name)" in\n'
-          '\t\tcmcc,fxm6000-spinand)\n'
-          '\t\t\tCI_KERNPART="kernel"\n'
-          '\t\t\tCI_UBIPART="kernel2"\n'
-          '\t\t\tCI_ROOTPART="rootfs"\n'
-          '\t\t\tCI_SKIP_KERNEL_MTD=1\n'
-          '\t\t\tnand_do_upgrade "$1"\n'
-          '\t\t\t;;\n'
-          '\t\tzte,zx279133-sr1010)')
-upgrade = upgrade.replace(anchor, branch, 1)
-check_anchor = '\tcase "$(zte_board_name)" in\n'
-if check_anchor not in check_head:
+if anchor not in s:
     sys.exit('platform_check_image case anchor not found')
-check_head = check_head.replace(check_anchor, check_anchor + '\t\tcmcc,fxm6000-spinand)\n\t\t\tnand_do_platform_check "$(zte_board_name)" "$1"\n\t\t\treturn $?\n\t\t\t;;\n', 1)
-s = check_head + 'platform_do_upgrade() {' + upgrade
+s = s.replace(anchor, '\tcase "$(zte_board_name)" in\n' + check_branch, 1)
+
+# --- upgrade branch ---------------------------------------------------------
+upgrade_branch = '''		cmcc,fxm6000-spinand)
+			zte_fxm6000_check_layout || return 1
+			zte_fxm6000_check_board_dir "$1" || return 1
+			CI_KERNPART="kernel"
+			CI_UBIPART="kernel2"
+			CI_ROOTPART="rootfs"
+			CI_SKIP_KERNEL_MTD=1
+			nand_do_upgrade "$1"
+			;;
+		zte,zx279133-sr1010)'''
+head, tail = s.split('platform_do_upgrade() {', 1)
+anchor2 = '\tcase "$(zte_board_name)" in\n\t\tzte,zx279133-sr1010)'
+if anchor2 not in tail:
+    sys.exit('platform_do_upgrade case anchor not found')
+tail = tail.replace(anchor2, '\tcase "$(zte_board_name)" in\n' + upgrade_branch, 1)
+s = head + 'platform_do_upgrade() {' + tail
 open(p, "w", encoding="utf-8", newline="\n").write(s)
+print('platform.sh patched: fxm6000 spinand branches + helpers')
 PY
 
 # --- ZMesh: 802.11k/v fix + cold-boot L2 readiness --------------------------
@@ -149,6 +214,14 @@ if [ -f "$SMBMK" ] && grep -q '^PKG_VERSION:=4.22.7$' "$SMBMK"; then
   fi
 fi
 
+# --- Extra packages shipped from this repo (PonWrt hardware status page) ----
+for pkg in "$HERE/fxm6000/files/packages/"*; do
+  [ -d "$pkg" ] || continue
+  name="${pkg##*/}"
+  mkdir -p "package/hyfy/$name"
+  cp -a "$pkg/." "package/hyfy/$name/"
+done
+
 # --- Configure ---------------------------------------------------------------
 cat > .config <<'EOF'
 CONFIG_TARGET_zte=y
@@ -178,7 +251,11 @@ for sym in \
   CONFIG_PACKAGE_kmod-zte-zx279201=y \
   CONFIG_PACKAGE_kmod-mt7915e=y \
   CONFIG_PACKAGE_kmod-mt7916-firmware=y \
-  CONFIG_PACKAGE_zte-wlan-caldata=y; do
+  CONFIG_PACKAGE_zte-wlan-caldata=y \
+  CONFIG_PACKAGE_luci-app-zte-iptv=y \
+  CONFIG_PACKAGE_zte-iptv-msd=y \
+  CONFIG_PACKAGE_zte-iptv-omcproxy=y \
+  CONFIG_PACKAGE_luci-app-zx279133-hw=y; do
   grep -q "^${sym}$" .config || { echo "Required config missing: ${sym}" >&2; exit 1; }
 done
 grep -q '^CONFIG_TARGET_ROOTFS_INITRAMFS=y$' .config || { echo "RAM-test image must be enabled." >&2; exit 1; }

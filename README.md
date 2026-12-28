@@ -8,7 +8,8 @@
 
 - ZWRT（`fxfall/ZWRT@next`，固定 commit `770b9f0c`），Linux 7.3.10。
 - 在 ZWRT 基础上新增 `cmcc_fxm6000_spinand` 设备：SPI-NAND（复旦微 FM25S01A）DTS + BootWeb 统一 UBI 落盘。
-- 复用 ZWRT 现成的 SPI 控制器（`zte,zx279133-sfc`）、companion（ZX279201）/FTTR（UX3361）/zmesh 驱动，无需跨内核移植。
+- 复用 ZWRT 现成的 SPI 控制器（`zte,zx279133-sfc`）、companion（ZX279201）/FTTR（`zte-fttrd`）/zmesh 驱动，无需跨内核移植。
+- FTTR 光组件型号尚未实测确认（DTS 沿用并行版 UX3326 声明），`fttr0`/`mini-olt` 链路需接从设备后验证。
 
 ## 分区（与设备 `/proc/mtd` 一致）
 
@@ -31,7 +32,9 @@
 - `immortalwrt-Hyfy` 命名、主机名、时区/NTP、zram。
 - MaoFan 主题/仪表盘、PassWall（Xray + SingBox）、Samba 4.22.7 + USB 共享、Diskman、ttyd、htop/nano/tcpdump/bash/curl。
 - ZMesh 组网（含 802.11k/v 条件写入修复 + 冷启动 L2 自恢复 + 25s br-lan 等待）。
-- FTTR 全光下行：ZX279201 companion + UX3361 BoB（`zte-fttrd` + `luci-app-zte-fttr` + `prplmesh`）。
+- FTTR 全光下行：ZX279201 companion + FTTR BoB（`zte-fttrd` + `luci-app-zte-fttr` + `prplmesh`；实际光组件兼容性待实机验证）。
+- IPTV / 组播（备用）：`luci-app-zte-iptv`（桥接 / 混合 / 纯路由模式，中文界面）、`zte-iptv-omcproxy`（IGMPv2/v3 + MLD 代理）、`zte-iptv-msd`（组播/FCC/RTSP 转 HTTP 单播）。**默认全部关闭**（`enabled=0`），不改动现有网络；需要时在「网络 → IPTV」里配置运营商参数后启用。
+- 硬件信息页：`luci-app-zx279133-hw`（移植自原 PonWrt），「状态 → Hardware Status」查看 CPU/NP/WOE/温度/光模块/网口实时数据。
 - 首启随机 WPA2 密钥（`Hyfy` / `Hyfy_5G`），写在 `/etc/hyfy-wifi-psk`。
 
 ## 构建
@@ -51,6 +54,11 @@ GitHub Actions：手动运行 `FXM6000 Hyfy Builder`，产物 `immortalwrt-Hyfy-
 3. 断电重上电，**3 秒内**按住 Reset（或 WiFi/LED 键）进入 BootWeb；按键无效则用 TTL 串口。
 4. 浏览器 `http://192.168.1.1/`，上传 `immortalwrt-Hyfy-*-cmcc_fxm6000_spinand-squashfs-sysupgrade.bin`。
 5. BootWeb 合成统一 UBI 写入 `kernel2` 后自动重启。
+
+## 在线升级（sysupgrade）
+
+- 从本版起支持 LuCI「系统 → 备份/升级」直接上传 sysupgrade.tar：校验会核对 tar 目录名（`sysupgrade-cmcc_fxm6000_spinand/`）与 `kernel2` UBI 分区偏移/大小，拒绝其它机型镜像；BootWeb 分区不参与写入。
+- 跨大版本或异常时仍可用 BootWeb 恢复台兜底。
 
 ## 首启后
 
